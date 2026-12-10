@@ -81,6 +81,12 @@ canvas{display:block;touch-action:none;user-select:none;-webkit-user-select:none
 .tool small{display:block;font-weight:500;font-size:11px;color:var(--ink-soft)}
 .tool[aria-pressed="true"]{background:var(--rose);color:#fff;transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
 .tool[aria-pressed="true"] small{color:#fff}
+.tipBox{display:grid;gap:6px}
+.lab2{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700}
+.tips{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tip{border:2px solid var(--ink);background:var(--sheet);border-radius:10px;padding:5px 2px 3px;display:grid;justify-items:center;gap:1px;font-size:11px;font-weight:700;box-shadow:0 3px 0 var(--ink);color:var(--ink)}
+.tip[aria-pressed="true"]{background:var(--violet);color:#fff;transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.mini:disabled{opacity:.4;cursor:default}
 .hint{background:var(--sheet);border-left:5px solid var(--rose);padding:8px 12px;font-size:13px;min-height:3.4em;border-radius:0 8px 8px 0}
 .meters{display:grid;gap:7px;font-size:12px}
 .meter{display:grid;grid-template-columns:5.5em 1fr 4.2em;align-items:center;gap:8px}
@@ -98,6 +104,10 @@ canvas{display:block;touch-action:none;user-select:none;-webkit-user-select:none
     <div class="tools" role="group" aria-label="道具の切り替え">
       <button class="tool" id="toolPen" type="button" aria-pressed="true">ペン<small>拾う・置く・押し込む</small></button>
       <button class="tool" id="toolRuler" type="button" aria-pressed="false">ヘラ<small>ずれを整える</small></button>
+    </div>
+    <div class="tipBox">
+      <div class="lab2"><span>ペン先</span><button class="mini" id="tipDir" type="button">向き：よこ</button></div>
+      <div class="tips" id="tips" role="group" aria-label="ペン先の種類"></div>
     </div>
     <p class="hint" id="hint" aria-live="polite"></p>
     <div class="meters" aria-label="進み具合">
@@ -147,6 +157,7 @@ input[type=range]{width:100%;accent-color:var(--rose);margin:0;height:24px}
     <line x1="9" y1="-9" x2="54" y2="-54" stroke="#f6b6cd" stroke-width="8" stroke-linecap="round"/>
     <line id="penTip" x1="2" y1="-2" x2="10" y2="-10" stroke="#4b3f5c" stroke-width="5" stroke-linecap="round"/>
     <rect id="penBead" x="-6" y="-6" width="12" height="12" rx="2.5" fill="none" stroke="#4b3f5c" stroke-width="1.5" visibility="hidden"/>
+    <text id="penCnt" x="12" y="6" font-size="12" font-weight="700" fill="#4b3f5c" stroke="#fffdf8" stroke-width="3" paint-order="stroke" visibility="hidden"></text>
   </svg>
 </div>
 
@@ -189,6 +200,7 @@ input[type=range]{width:100%;accent-color:var(--rose);margin:0;height:24px}
     <p class="desc">場面を選ぶと、その組み合わせに切り替わる。あとは音ごとに好きに動かせる。音量0の音は鳴らない。</p>
     <div class="acts" id="natPresets" role="group" aria-label="場面"></div>
     <div id="natLayers"></div>
+    <div class="acts"><button class="mini" id="resetNat" type="button">自然音を初期値に戻す</button></div>
   </div>
   <div id="groups"></div>
   <div class="grp">
@@ -196,7 +208,7 @@ input[type=range]{width:100%;accent-color:var(--rose);margin:0;height:24px}
     <p class="desc">気に入った設定は、下の文字をコピーしてチャットに貼ると、最初の設定として書き込める。</p>
     <div class="acts">
       <button class="mini" id="copyBtn" type="button">値をコピー</button>
-      <button class="mini" id="resetSnd" type="button">音を初期値に戻す</button>
+      <button class="mini" id="resetSnd" type="button">すべての音を初期値に戻す</button>
     </div>
     <textarea id="tuneJson" readonly aria-label="音の設定値"></textarea>
     <p class="note" id="copyNote" aria-live="polite"></p>
@@ -253,14 +265,16 @@ PATTERN.forEach(function(row){
 var TOTAL = N*N;
 
 /* ---------- 音の初期値 ---------- */
-var SND_KEYS = ['pick','place','press','stir','rattle','align'];
+var SND_KEYS = ['pick','place','press','nudge','push','align','stir','rattle'];
 var SND_INFO = {
   pick:  ['拾う','ペン先にビーズが付く音'],
   place: ['置く','ビーズが台紙に乗る音'],
   press: ['押し込む','粘着面に沈めるゴリゴリ音と、最後のプチッ'],
   stir:  ['トレーをこする','ペン先がトレーの溝をなぞるゴリゴリ音'],
   rattle:['ビーズがぶつかる','トレーの中で粒どうしが当たる音'],
-  align: ['整える','ヘラでまっすぐに直すカチッという音']
+  nudge: ['ペンでずらす','置いたビーズをペン先でむいっと動かす音'],
+  push:  ['ヘラで押す','ヘラのふちでビーズをぐいぐい押していく音'],
+  align: ['ヘラが境目に合う','ヘラがマスの境目にぴたりと合うカチッという音']
 };
 var PARAMS = [
   ['pitch','高さ',0.5,2,0.01],
@@ -276,6 +290,8 @@ function sndDefaults(){
     press: {pitch:1, len:1, hard:0.6, vary:0.25, vol:1},
     stir:  {pitch:1, len:1, hard:0.6, vary:0.2,  vol:1},
     rattle:{pitch:1, len:1, hard:0.4, vary:0.3,  vol:1},
+    nudge: {pitch:1, len:1, hard:0.5, vary:0.2,  vol:1},
+    push:  {pitch:1, len:1, hard:0.6, vary:0.25, vol:1},
     align: {pitch:1, len:1, hard:0.5, vary:0.1,  vol:1}
   };
 }
@@ -299,19 +315,20 @@ var NAT_PRESETS = {
   fire:  ['焚き火のそば', {fire:0.7}],
   lake:  ['湖のほとり', {lap:0.7, bird:0.3}]
 };
+function volDefaults(){ return {sfx:0.9, nat:0.7, jazz:0.45}; }
 function natDefaults(){ return {wave:{vol:0.7, par:0.4}, bird:{vol:0.5, par:0.4}, rain:{vol:0, par:0.6}, fire:{vol:0, par:0.5}, river:{vol:0, par:0.5}, lap:{vol:0, par:0.5}}; }
 var BGM_LABEL = {both:'両方', nature:'自然音', jazz:'ジャズ', off:'切'};
 var state = {
   cells: new Array(TOTAL).fill(null),   // {dx,dy,rot,seated}
-  sel: 0, tool: 'pen', pen: null,
-  snd: sndDefaults(), vol: {sfx:0.9, nat:0.7, jazz:0.45}, nat: natDefaults(), bgm: 'both', doneShown: false
+  sel: 0, tool: 'pen', pen: null, penN: 0, tip: 1, tipV: false,
+  snd: sndDefaults(), vol: volDefaults(), nat: natDefaults(), bgm: 'both', doneShown: false
 };
 function r3(v){ return Math.round(v*1000)/1000; }
 function serialize(){
   return {
     v:1,
     cells: state.cells.map(function(c){ return c ? [r3(c.dx), r3(c.dy), r3(c.rot), c.seated?1:0] : 0; }),
-    sel: state.sel, tool: state.tool, snd: state.snd, vol: state.vol, nat: state.nat, bgm: state.bgm, doneShown: state.doneShown
+    sel: state.sel, tool: state.tool, tip: state.tip, tipV: state.tipV, snd: state.snd, vol: state.vol, nat: state.nat, bgm: state.bgm, doneShown: state.doneShown
   };
 }
 function restore(d){
@@ -319,6 +336,8 @@ function restore(d){
   state.cells = d.cells.map(function(c){ return Array.isArray(c) ? {dx:+c[0]||0, dy:+c[1]||0, rot:+c[2]||0, seated:!!c[3]} : null; });
   if (d.sel>=0 && d.sel<COLORS.length) state.sel = d.sel|0;
   if (d.tool==='pen' || d.tool==='ruler') state.tool = d.tool;
+  if ([1,3,5,4,9].indexOf(d.tip)>=0) state.tip = d.tip;
+  state.tipV = !!d.tipV;
   if (d.snd) SND_KEYS.forEach(function(k){
     if (d.snd[k]) PARAMS.forEach(function(p){
       var v = +d.snd[k][p[0]];
@@ -448,13 +467,13 @@ function tone(o){
 }
 
 /* ---------- 音：効果音 ---------- */
-function sPick(pan){
-  if (!ctx) return; var p = state.snd.pick, t = now(), out = outNode(pan);
+function sPick(pan, delay){
+  if (!ctx) return; var p = state.snd.pick, t = now()+(delay||0), out = outNode(pan);
   grain({t:t, out:out, f:4200*p.pitch*rv(p.vary), q:1.5+3*p.hard, dur:0.014*p.len, gain:0.5*p.vol*(0.5+p.hard)});
   tone({t:t, out:out, f:2400*p.pitch*rv(p.vary), f2:1900*p.pitch, dur:0.03*p.len, gain:0.16*p.vol*(1.2-p.hard), wave:'triangle'});
 }
-function sPlace(pan){
-  if (!ctx) return; var p = state.snd.place, t = now(), out = outNode(pan), k = rv(p.vary);
+function sPlace(pan, delay){
+  if (!ctx) return; var p = state.snd.place, t = now()+(delay||0), out = outNode(pan), k = rv(p.vary);
   grain({t:t, out:out, f:1900*p.pitch*k, q:2+3*p.hard, dur:0.022*p.len, gain:0.42*p.vol*(0.5+p.hard)});
   tone({t:t, out:out, f:880*p.pitch*k, f2:620*p.pitch, dur:0.045*p.len, gain:0.2*p.vol});
   tone({t:t, out:out, f:170*p.pitch, f2:95*p.pitch, dur:0.06*p.len, gain:0.32*p.vol});
@@ -465,11 +484,23 @@ function sCrunch(prog, pan){
   if (Math.random()<0.6) grain({t:t+0.004, out:out, type:'lowpass', f:240*p.pitch*rv(p.vary), q:1.2, dur:0.03*p.len, gain:0.28*p.vol});
   if (Math.random()<0.5*p.hard) grain({t:t, out:out, type:'highpass', f:5200*p.pitch, q:0.7, dur:0.006*p.len, gain:0.1*p.vol});
 }
-function sSeat(pan){
-  if (!ctx) return; var p = state.snd.press, t = now(), out = outNode(pan), k = rv(p.vary*0.5);
+function sSeat(pan, delay){
+  if (!ctx) return; var p = state.snd.press, t = now()+(delay||0), out = outNode(pan), k = rv(p.vary*0.5);
   grain({t:t, out:out, f:3000*p.pitch*k, q:2+2*p.hard, dur:0.01*p.len, gain:0.55*p.vol});
   tone({t:t, out:out, f:1500*p.pitch*k, f2:600*p.pitch, dur:0.035*p.len, gain:0.22*p.vol, wave:'triangle'});
   tone({t:t, out:out, f:125*p.pitch, f2:68*p.pitch, dur:0.075*p.len, gain:0.42*p.vol});
+}
+function sNudge(speedN, pan, stiff){
+  if (!ctx) return; var p = state.snd.nudge, t = now(), out = outNode(pan);
+  grain({t:t, out:out, type:'lowpass', f:(stiff ? 380 : 520)*p.pitch*rv(p.vary), q:2+4*p.hard, dur:0.03*p.len, gain:(0.22+0.2*speedN)*p.vol});
+  tone({t:t, out:out, f:(stiff ? 150 : 190)*p.pitch*rv(p.vary), f2:130*p.pitch, dur:0.045*p.len, gain:0.14*p.vol});
+  if (p.hard>0.4) grain({t:t, out:out, f:1400*p.pitch*rv(p.vary), q:5, dur:0.008*p.len, gain:0.08*p.hard*p.vol});
+}
+function sPush(n, pan){
+  if (!ctx) return; var p = state.snd.push, t = now(), out = outNode(pan);
+  grain({t:t, out:out, f:(420+260*Math.random())*p.pitch*rv(p.vary), q:3+6*p.hard, dur:(0.014+0.014*Math.random())*p.len, gain:(0.28+0.06*Math.min(n,5))*p.vol});
+  grain({t:t+0.003, out:out, type:'lowpass', f:200*p.pitch, q:1, dur:0.03*p.len, gain:0.2*p.vol});
+  if (Math.random()<0.6*p.hard) grain({t:t, out:out, type:'highpass', f:4500*p.pitch, q:0.7, dur:0.005*p.len, gain:0.09*p.vol});
 }
 function sRidge(speedN, pan){
   if (!ctx) return; var p = state.snd.stir, t = now(), out = outNode(pan);
@@ -929,14 +960,18 @@ function makeSprite(hex, px){
   return c;
 }
 
-/* ---------- 台紙 ---------- */
+/* ---------- 台紙 ----------
+   ビーズは、マスの中心からのずれ（dx, dy）と傾き（rot）を持つ。見える大きさはマスの9割。
+   ペンでもヘラでも、動かしたビーズが隣に当たると、隣も一緒に押される。 */
 var board = $('#board'), bg = board.getContext('2d');
 var cell = 20, dpr = 1, sprites = [];
-var bp = {down:false, x:0, y:0, hover:-1, cx:0};
-var pressTarget = -1, pressProg = 0, crunchIn = 0;
+var BSZ = 0.9, HALF = 0.45, EDGE = 0.05, MAXOFF = 0.38, PRESS_MS = 340;
+var TIP_CAP = {1:1, 3:3, 5:5, 4:4, 9:9};
+var bp = {down:false, hover:null, cx:0, lx:0, ly:0, group:[], own:false, lastMoveT:0, nudgeAcc:0};
+var ruler = null, pressProg = 0, crunchIn = 0, dirtyUI = false, lastUI = 0;
 var wrongFx = null, glints = [], glintIn = 0;
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-var PRESS_MS = 340;
+function clamp(v, a, b){ return v<a ? a : v>b ? b : v; }
 function sizeBoard(){
   var w = $('#boardWrap').clientWidth;
   cell = Math.max(14, Math.floor(Math.min(w, 624)/N));
@@ -946,83 +981,192 @@ function sizeBoard(){
   sprites = COLORS.map(function(c){ return makeSprite(c.hex, cell*dpr); });
 }
 function panOf(clientX){ return ((clientX / Math.max(1, window.innerWidth)) - 0.5) * 1.3; }
-function cellAt(e){
+function boardPos(e){
   var r = board.getBoundingClientRect();
-  var fx = (e.clientX-r.left)/r.width*N, fy = (e.clientY-r.top)/r.height*N;
-  var cx = Math.floor(fx), cy = Math.floor(fy);
-  if (cx<0||cy<0||cx>=N||cy>=N) return null;
-  return {idx: cy*N+cx, fx: fx-cx, fy: fy-cy};
+  return {bx:(e.clientX-r.left)/r.width*N, by:(e.clientY-r.top)/r.height*N};
 }
+function inBoard(p){ return p.bx>=0 && p.by>=0 && p.bx<N && p.by<N; }
 function isAligned(c){ return Math.abs(c.dx)<0.035 && Math.abs(c.dy)<0.035 && Math.abs(c.rot)<0.04; }
-function boardAct(e, isDown){
-  var hit = cellAt(e); bp.cx = e.clientX;
-  if (!hit){ pressTarget = -1; return; }
-  var idx = hit.idx, c = state.cells[idx], pan = panOf(e.clientX);
-  if (state.tool==='ruler'){
-    if (c && !c.fix && !(c.dx===0 && c.dy===0 && c.rot===0)){
-      var amt = Math.min(1, (Math.abs(c.dx)+Math.abs(c.dy))*3 + Math.abs(c.rot)*2);
-      c.fix = true; sAlign(amt, pan);
-    }
-    return;
-  }
-  if (!c){
-    if (isDown){
-      if (state.pen===null){ sTouch(pan); flashHint(); }
-      else if (state.pen===NEED[idx]){
-        var dx = Math.max(-0.2, Math.min(0.2, (hit.fx-0.5)*0.5)), dy = Math.max(-0.2, Math.min(0.2, (hit.fy-0.5)*0.5));
-        var dist = Math.hypot(dx,dy);
-        state.cells[idx] = {dx:dx, dy:dy, rot:(Math.random()-0.5)*0.5*(0.15+dist*2), seated:false};
-        state.pen = null; sPlace(pan);
-        pressTarget = idx; pressProg = 0; crunchIn = 90;
-        refreshUI(); save();
-      } else {
-        sWrong(pan); wrongFx = {idx:idx, t0:performance.now()};
+/* ペン先の形が覆うマス */
+function footprint(bx, by){
+  var t = state.tip, out = [], cx = Math.floor(bx), cy = Math.floor(by), i, j;
+  function add(x, y){ if (x>=0 && y>=0 && x<N && y<N) out.push(y*N+x); }
+  if (t===4){ var qx = Math.round(bx)-1, qy = Math.round(by)-1; for (j=0;j<2;j++) for (i=0;i<2;i++) add(qx+i, qy+j); }
+  else if (t===9){ for (j=-1;j<=1;j++) for (i=-1;i<=1;i++) add(cx+i, cy+j); }
+  else { var h = (t-1)/2; for (i=-h;i<=h;i++){ if (state.tipV) add(cx, cy+i); else add(cx+i, cy); } }
+  return out;
+}
+/* ビーズを1方向に動かす。隣に当たれば隣も押す。実際に動けた量を返す */
+function pushAxis(idx, d, ax, depth){
+  var b = state.cells[idx]; if (!b || d===0) return 0;
+  var key = ax ? 'dy' : 'dx', cur = b[key], mv = clamp(cur+d, -MAXOFF, MAXOFF)-cur;
+  if (mv===0) return 0;
+  var dir = mv>0 ? 1 : -1, x = idx%N + (ax ? 0 : dir), y = Math.floor(idx/N) + (ax ? dir : 0);
+  if (x>=0 && y>=0 && x<N && y<N){
+    var ni = y*N+x, nb = state.cells[ni];
+    if (nb){
+      var sep = 1 + dir*(nb[key]-(cur+mv));
+      if (sep < BSZ){
+        var need = BSZ-sep, got = depth<8 ? Math.abs(pushAxis(ni, dir*need, ax, depth+1)) : 0;
+        if (got < need-1e-6){ mv -= dir*(need-got); if (mv*dir < 0) mv = 0; }
       }
-    } else pressTarget = -1;
-  } else if (!c.seated){
-    if (pressTarget!==idx){ pressTarget = idx; pressProg = 0; crunchIn = isDown ? 20 : 0; }
-  } else pressTarget = -1;
+    }
+  }
+  b[key] = cur+mv; return mv;
+}
+/* 置いた直後、隣と重なっていたら押し分ける */
+function settle(idx){
+  var b = state.cells[idx]; if (!b) return;
+  [[1,0],[-1,0],[1,1],[-1,1]].forEach(function(q){
+    var dir = q[0], ax = q[1], key = ax ? 'dy' : 'dx', x = idx%N + (ax ? 0 : dir), y = Math.floor(idx/N) + (ax ? dir : 0);
+    if (x<0 || y<0 || x>=N || y>=N) return;
+    var ni = y*N+x, nb = state.cells[ni]; if (!nb) return;
+    var sep = 1 + dir*(nb[key]-b[key]);
+    if (sep < BSZ){
+      var need = BSZ-sep, got = Math.abs(pushAxis(ni, dir*need, ax, 0));
+      if (got < need-1e-6) b[key] = clamp(b[key]-dir*(need-got), -MAXOFF, MAXOFF);
+    }
+  });
+}
+function placeBeads(bx, by, pan){
+  var el = footprint(bx, by).filter(function(i){ return !state.cells[i] && NEED[i]===state.pen; });
+  if (!el.length) return null;
+  el.sort(function(a, b){ return Math.hypot(a%N+0.5-bx, Math.floor(a/N)+0.5-by) - Math.hypot(b%N+0.5-bx, Math.floor(b/N)+0.5-by); });
+  el = el.slice(0, state.penN);
+  var fx = state.tip===4 ? bx-Math.round(bx) : bx-Math.floor(bx)-0.5, fy = state.tip===4 ? by-Math.round(by) : by-Math.floor(by)-0.5;
+  var ox = clamp(fx*0.5, -0.2, 0.2), oy = clamp(fy*0.5, -0.2, 0.2), d = Math.hypot(ox, oy);
+  el.forEach(function(i, k){
+    state.cells[i] = {dx:ox+(Math.random()-0.5)*0.03, dy:oy+(Math.random()-0.5)*0.03, rot:(Math.random()-0.5)*0.5*(0.15+d*2), seated:false};
+    sPlace(pan, k*0.028);
+  });
+  el.forEach(settle);
+  state.penN -= el.length; if (state.penN<=0){ state.penN = 0; state.pen = null; }
+  return el;
+}
+/* ペンでずらす：押したまま動かすと、つかんだビーズが付いてくる。押し込んだあとのビーズは重い */
+function nudgeGroup(ddx, ddy, pan, dist){
+  if (dist>0.004) bp.lastMoveT = performance.now();
+  var g = bp.group.slice(), moved = 0, stiff = false;
+  g.sort(function(a, b){ return ((b%N)*ddx + Math.floor(b/N)*ddy) - ((a%N)*ddx + Math.floor(a/N)*ddy); });
+  g.forEach(function(i){
+    var c = state.cells[i]; if (!c) return;
+    var f = c.seated ? 0.35 : 1; if (c.seated) stiff = true;
+    moved += Math.abs(pushAxis(i, ddx*f, 0, 0)) + Math.abs(pushAxis(i, ddy*f, 1, 0));
+  });
+  if (moved>0){
+    dirtyUI = true; bp.nudgeAcc += moved/g.length;
+    var n = 0; while (bp.nudgeAcc>=0.06 && n++<3){ bp.nudgeAcc -= 0.06; sNudge(Math.min(1, dist*6), pan, stiff); }
+    if (bp.nudgeAcc>=0.06) bp.nudgeAcc = 0;
+  }
+}
+/* ヘラ：動かした向きに直線のふちができる。ふちが当たったビーズを押す。マスの境目で軽く止まる */
+function rulerSpan(r, fn){
+  var ax = r.ori==='v' ? 0 : 1, lo = Math.floor(r.along-3.5), hi = Math.floor(r.along+3.5), k, c, c0 = Math.floor(r.pos);
+  for (k=lo;k<=hi;k++){
+    if (k<0 || k>=N) continue;
+    for (c=c0-1;c<=c0+1;c++){
+      if (c<0 || c>=N) continue;
+      var idx = ax ? c*N+k : k*N+c, b = state.cells[idx];
+      if (b) fn(idx, b, c+0.5+(ax ? b.dy : b.dx), ax);
+    }
+  }
+}
+function squareUp(b, got){ b.rot *= Math.max(0, 1-got*8); if (Math.abs(b.rot)<0.012) b.rot = 0; }
+function rulerMove(p, pan){
+  var r = ruler, total = 0, count = 0;
+  if (!r.ori){
+    var mx = Math.abs(p.bx-r.sbx)*cell, my = Math.abs(p.by-r.sby)*cell;
+    if (Math.max(mx, my) < 5) return;
+    r.ori = mx>my ? 'v' : 'h'; r.pos = r.ori==='v' ? r.sbx : r.sby; r.along = r.ori==='v' ? r.sby : r.sbx;
+  }
+  var axis = r.ori==='v' ? 0 : 1, target = clamp(axis ? p.by : p.bx, 0, N), gl = Math.round(target), guard = 0;
+  r.along = axis ? p.bx : p.by;
+  if (Math.abs(target-gl) < 0.12) target = gl;
+  r.blocked = false;
+  while (Math.abs(target-r.pos) > 1e-6 && guard++ < 400){
+    var step = clamp(target-r.pos, -0.04, 0.04), dir = step>0 ? 1 : -1, np = r.pos+step, face = np+dir*EDGE, short = 0;
+    var oldFace = r.pos+dir*EDGE;
+    rulerSpan(r, function(idx, b, cen, ax){
+      /* ふちが当たるのは、ビーズの手前の辺に届いたときだけ。ヘラを下ろした場所の真下にあるビーズは押さない */
+      var side = cen-dir*HALF;
+      if ((side-oldFace)*dir < -1e-6) return;
+      var need = (face-side)*dir;
+      if (need<=0) return;
+      var got = Math.abs(pushAxis(idx, dir*need, ax, 0));
+      if (got>0){ total += got; count++; squareUp(b, got); r.touched[idx] = 1; }
+      if (got < need-1e-5) short = Math.max(short, need-got);
+    });
+    r.pos = np - dir*short;
+    if (short>0){ r.blocked = true; break; }
+  }
+  if (Math.abs(r.pos-gl) < 1e-6){
+    if (r.snap!==gl){
+      r.snap = gl; var any = false;
+      Object.keys(r.touched).forEach(function(i){ var b = state.cells[i]; if (b){ b.rot = 0; any = true; } });
+      sAlign(any ? 0.7 : 0.2, pan); r.touched = {};
+    }
+  } else r.snap = null;
+  if (total>0){
+    dirtyUI = true; r.acc += total;
+    var n = 0; while (r.acc>=0.05 && n++<3){ r.acc -= 0.05; sPush(count, pan); }
+    if (r.acc>=0.05) r.acc = 0;
+  }
+  if (r.blocked && !r.wasBlocked) sWrong(pan);
+  r.wasBlocked = r.blocked;
 }
 board.addEventListener('pointerdown', function(e){
   e.preventDefault(); startAudio();
   try { board.setPointerCapture(e.pointerId); } catch(_){}
-  bp.down = true; boardAct(e, true);
+  var p = boardPos(e), pan = panOf(e.clientX);
+  bp.down = true; bp.cx = e.clientX; bp.lx = p.bx; bp.ly = p.by; bp.group = []; bp.own = false; bp.lastMoveT = 0; bp.nudgeAcc = 0;
+  pressProg = 0; crunchIn = 70;
+  if (!inBoard(p)) return;
+  if (state.tool==='ruler'){ ruler = {ori:null, pos:0, along:0, snap:null, acc:0, sbx:p.bx, sby:p.by, touched:{}, blocked:false, wasBlocked:false}; return; }
+  var idx = Math.floor(p.by)*N+Math.floor(p.bx), placed = state.penN>0 ? placeBeads(p.bx, p.by, pan) : null;
+  if (placed){ bp.group = placed; bp.own = true; refreshUI(); save(); return; }
+  var g = (state.penN>0 ? [idx] : footprint(p.bx, p.by)).filter(function(i){ return !!state.cells[i]; });
+  if (g.length){ bp.group = g; bp.own = true; }
+  else if (state.penN>0){ sWrong(pan); wrongFx = {idx:idx, t0:performance.now()}; }
+  else { sTouch(pan); flashHint(); }
 });
 board.addEventListener('pointermove', function(e){
-  var hit = cellAt(e); bp.hover = hit ? hit.idx : -1;
-  bp.x = e.clientX; bp.y = e.clientY;
-  if (bp.down) boardAct(e, false);
+  var p = boardPos(e); bp.hover = inBoard(p) ? p : null;
+  if (!bp.down) return;
+  var ddx = p.bx-bp.lx, ddy = p.by-bp.ly, dist = Math.hypot(ddx, ddy), pan = panOf(e.clientX);
+  bp.lx = p.bx; bp.ly = p.by; bp.cx = e.clientX;
+  if (state.tool==='ruler'){ if (ruler) rulerMove(p, pan); return; }
+  if (bp.own && bp.group.length){ if (dist>0) nudgeGroup(ddx, ddy, pan, dist); return; }
+  /* 押し込み終わったあとは、なぞった先の浮いたビーズを続けて押し込める */
+  var idx = inBoard(p) ? Math.floor(p.by)*N+Math.floor(p.bx) : -1, c = idx>=0 ? state.cells[idx] : null;
+  if (c && !c.seated){ if (bp.group[0]!==idx){ bp.group = [idx]; pressProg = 0; crunchIn = 0; } }
+  else if (bp.group.length){ bp.group = []; pressProg = 0; }
 });
-function boardUp(){ bp.down = false; pressTarget = -1; pressProg = 0; }
+function boardUp(){
+  bp.down = false; bp.group = []; bp.own = false; pressProg = 0;
+  if (ruler){ ruler = null; }
+  if (dirtyUI){ dirtyUI = false; refreshUI(); save(); checkDone(); }
+}
 board.addEventListener('pointerup', boardUp);
 board.addEventListener('pointercancel', boardUp);
-board.addEventListener('pointerleave', function(){ bp.hover = -1; });
+board.addEventListener('pointerleave', function(){ bp.hover = null; });
 
 function stepBoard(dt){
-  if (bp.down && pressTarget>=0){
-    var c = state.cells[pressTarget];
-    if (!c || c.seated){ pressTarget = -1; }
-    else {
+  var t = performance.now();
+  if (bp.down && state.tool==='pen' && bp.group.length){
+    var un = bp.group.filter(function(i){ return state.cells[i] && !state.cells[i].seated; });
+    var still = !bp.own || (t-bp.lastMoveT > 110), pan = panOf(bp.cx);
+    if (!un.length){ pressProg = 0; if (!bp.own) bp.group = []; }
+    else if (still){
       pressProg += dt/PRESS_MS; crunchIn -= dt;
-      var pan = panOf(bp.cx);
-      if (crunchIn<=0){ sCrunch(Math.min(1,pressProg), pan); crunchIn = 22+Math.random()*50; }
+      if (crunchIn<=0){ sCrunch(Math.min(1, pressProg), pan); if (un.length>2) sCrunch(Math.min(1, pressProg), pan+0.1); crunchIn = 22+Math.random()*50; }
       if (pressProg>=1){
-        c.seated = true; sSeat(pan);
-        glints.push({idx:pressTarget, t0:performance.now()});
-        pressTarget = -1; pressProg = 0;
+        un.forEach(function(i, k){ state.cells[i].seated = true; sSeat(pan, k*0.03); glints.push({idx:i, t0:t+k*30}); });
+        pressProg = 0; bp.group = []; bp.own = false;
         refreshUI(); save(); checkDone();
       }
-    }
+    } else pressProg = Math.max(0, pressProg-dt/200);
   }
-  var moved = false;
-  for (var i=0;i<TOTAL;i++){
-    var b = state.cells[i];
-    if (b && b.fix){
-      b.dx *= 0.55; b.dy *= 0.55; b.rot *= 0.55;
-      if (Math.abs(b.dx)<0.004 && Math.abs(b.dy)<0.004 && Math.abs(b.rot)<0.006){ b.dx = b.dy = b.rot = 0; delete b.fix; moved = true; }
-    }
-  }
-  if (moved){ refreshUI(); save(); checkDone(); }
+  if (dirtyUI && t-lastUI > 150){ lastUI = t; dirtyUI = false; refreshUI(); save(); checkDone(); }
   if (!reduceMotion){
     glintIn -= dt;
     if (glintIn<=0){
@@ -1030,7 +1174,7 @@ function stepBoard(dt){
       var tries = 6;
       while (tries--){
         var k = Math.floor(Math.random()*TOTAL);
-        if (state.cells[k] && state.cells[k].seated){ glints.push({idx:k, t0:performance.now()}); break; }
+        if (state.cells[k] && state.cells[k].seated){ glints.push({idx:k, t0:t}); break; }
       }
     }
   }
@@ -1040,7 +1184,7 @@ function drawBoard(t){
   g.clearRect(0,0,cell*N,cell*N);
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.font = '700 '+Math.round(cell*0.5)+'px "Zen Maru Gothic","Hiragino Maru Gothic ProN",sans-serif';
-  var i, x, y, ci, col;
+  var i, x, y, ci, col, pressing = bp.down && pressProg>0 ? bp.group : [];
   for (i=0;i<TOTAL;i++){
     x = (i%N)*cell; y = Math.floor(i/N)*cell; ci = NEED[i]; col = COLORS[ci].hex;
     var open = !state.cells[i], hot = open && ci===state.sel && state.tool==='pen';
@@ -1062,28 +1206,38 @@ function drawBoard(t){
     var b = state.cells[i]; if (!b) continue;
     x = (i%N)*cell + cell/2 + b.dx*cell; y = Math.floor(i/N)*cell + cell/2 + b.dy*cell;
     var sc = b.seated ? 1 : 1.06, jx = 0, jy = 0;
-    if (i===pressTarget && bp.down){ sc = 1.06 - 0.06*Math.min(1,pressProg); if (!reduceMotion){ jx = (Math.random()-0.5)*0.8; jy = (Math.random()-0.5)*0.8; } }
+    if (!b.seated && pressing.indexOf(i)>=0){ sc = 1.06 - 0.06*Math.min(1,pressProg); if (!reduceMotion){ jx = (Math.random()-0.5)*0.8; jy = (Math.random()-0.5)*0.8; } }
     g.save(); g.translate(x+jx, y+jy); g.rotate(b.rot);
     if (!b.seated){ g.fillStyle = 'rgba(75,63,92,.24)'; rr(g, -cell*sc/2+cell*0.07, -cell*sc/2+cell*0.1, cell*sc, cell*sc, cell*0.14); g.fill(); }
     g.drawImage(sprites[NEED[i]], -cell*sc/2, -cell*sc/2, cell*sc, cell*sc);
     g.restore();
   }
-  if (pressTarget>=0 && bp.down && state.cells[pressTarget]){
-    x = (pressTarget%N)*cell + cell/2; y = Math.floor(pressTarget/N)*cell + cell/2;
-    g.strokeStyle = '#ef8db0'; g.lineWidth = 3; g.lineCap = 'round'; g.beginPath();
-    g.arc(x, y, cell*0.74, -Math.PI/2, -Math.PI/2 + Math.PI*2*Math.min(1,pressProg)); g.stroke();
+  if (pressing.length){
+    g.strokeStyle = '#ef8db0'; g.lineWidth = 3; g.lineCap = 'round';
+    pressing.forEach(function(k){
+      var pb = state.cells[k]; if (!pb || pb.seated) return;
+      g.beginPath(); g.arc((k%N+0.5+pb.dx)*cell, (Math.floor(k/N)+0.5+pb.dy)*cell, cell*0.6, -Math.PI/2, -Math.PI/2 + Math.PI*2*Math.min(1,pressProg)); g.stroke();
+    });
   }
   for (i=glints.length-1;i>=0;i--){
     var gp = (t-glints[i].t0)/620;
+    if (gp<0) continue;
     if (gp>=1){ glints.splice(i,1); continue; }
     x = (glints[i].idx%N)*cell + cell*0.34; y = Math.floor(glints[i].idx/N)*cell + cell*0.32;
     var a = Math.sin(Math.PI*gp), s = cell*0.34*a;
     g.fillStyle = 'rgba(255,255,255,'+(0.95*a)+')'; g.beginPath();
     g.moveTo(x,y-s); g.quadraticCurveTo(x,y,x+s,y); g.quadraticCurveTo(x,y,x,y+s); g.quadraticCurveTo(x,y,x-s,y); g.quadraticCurveTo(x,y,x,y-s); g.fill();
   }
-  if (bp.hover>=0 && document.body.classList.contains('has-mouse')){
-    x = (bp.hover%N)*cell; y = Math.floor(bp.hover/N)*cell;
-    g.strokeStyle = 'rgba(75,63,92,.55)'; g.lineWidth = 1.5; g.strokeRect(x+0.75,y+0.75,cell-1.5,cell-1.5);
+  if (ruler && ruler.ori){
+    var a0 = clamp((ruler.along-3.5)*cell, 0, cell*N), a1 = clamp((ruler.along+3.5)*cell, 0, cell*N), rp = ruler.pos*cell;
+    g.fillStyle = 'rgba(239,141,176,.3)';
+    if (ruler.ori==='v') g.fillRect(rp-cell*0.3, a0, cell*0.6, a1-a0); else g.fillRect(a0, rp-cell*0.3, a1-a0, cell*0.6);
+    g.fillStyle = ruler.blocked ? '#ef8db0' : INK;
+    if (ruler.ori==='v') g.fillRect(rp-Math.max(1.5, EDGE*cell), a0, Math.max(3, EDGE*2*cell), a1-a0); else g.fillRect(a0, rp-Math.max(1.5, EDGE*cell), a1-a0, Math.max(3, EDGE*2*cell));
+  }
+  if (bp.hover && !bp.down && state.tool==='pen' && document.body.classList.contains('has-mouse')){
+    g.strokeStyle = 'rgba(75,63,92,.6)'; g.lineWidth = 1.5;
+    footprint(bp.hover.bx, bp.hover.by).forEach(function(k){ g.strokeRect((k%N)*cell+0.75, Math.floor(k/N)*cell+0.75, cell-1.5, cell-1.5); });
   }
 }
 
@@ -1105,7 +1259,7 @@ function pour(n, quiet){
   if (!quiet){ var r = tray.getBoundingClientRect(); sPour(panOf(r.left+r.width/2)); }
 }
 function setColor(ci, quiet){
-  state.sel = ci; state.pen = null;
+  state.sel = ci; state.pen = null; state.penN = 0;
   beads = []; traySprite = makeSprite(COLORS[ci].hex, BS*dpr*1.5);
   pour(34, quiet); refreshUI(); save();
 }
@@ -1142,21 +1296,29 @@ tray.addEventListener('pointermove', function(e){
     if (tp.acc>=7) tp.acc = 0;
   }
 });
+function dropPen(x, y, pan){
+  for (var i=0;i<state.penN;i++) beads.push({x:clamp(x+(Math.random()-0.5)*14, BS/2, TW-BS/2), y:clamp(y+(Math.random()-0.5)*14, BS/2, TH-BS/2), vx:(Math.random()-0.5)*2, vy:(Math.random()-0.5)*2, a:Math.random()*6.28, va:0});
+  if (state.penN>0) sRattle(0.4, pan);
+  state.penN = 0; state.pen = null;
+}
+function pickRadius(){ return BS*(1.25+0.45*Math.sqrt(TIP_CAP[state.tip])); }
 function trayUp(e){
   if (!tp.down) return; tp.down = false;
   if (e.type==='pointercancel') return;
   if (tp.moved<7 && performance.now()-tp.t0<400 && state.tool==='pen'){
-    var pan = panOf(e.clientX);
-    if (state.pen===null){
-      var k = nearestBead(tp.sx, tp.sy, BS*1.25);
-      if (k>=0){
-        beads.splice(k,1); state.pen = state.sel; sPick(pan); refreshUI();
-        if (beads.length<10){ clearTimeout(pourTimer); pourTimer = setTimeout(function(){ pour(20); }, 350); }
-      } else sTouch(pan);
-    } else {
-      beads.push({x:tp.sx, y:tp.sy, vx:(Math.random()-0.5)*2, vy:(Math.random()-0.5)*2, a:Math.random()*6.28, va:0});
-      state.pen = null; sRattle(0.4, pan); refreshUI();
+    var pan = panOf(e.clientX), room = TIP_CAP[state.tip]-state.penN, took = 0;
+    if (room>0){
+      var R = pickRadius(), near = [];
+      beads.forEach(function(b, i){ var d = Math.hypot(b.x-tp.sx, b.y-tp.sy); if (d<R) near.push([d, i]); });
+      near.sort(function(a, b){ return a[0]-b[0]; });
+      near = near.slice(0, room).map(function(q){ return q[1]; }).sort(function(a, b){ return b-a; });
+      near.forEach(function(i, k){ beads.splice(i, 1); sPick(pan, k*0.025); });
+      took = near.length;
+      if (took){ state.pen = state.sel; state.penN += took; }
     }
+    if (!took){ if (state.penN>0) dropPen(tp.sx, tp.sy, pan); else sTouch(pan); }
+    refreshUI();
+    if (beads.length<14){ clearTimeout(pourTimer); pourTimer = setTimeout(function(){ pour(20); }, 350); }
   }
 }
 tray.addEventListener('pointerup', trayUp);
@@ -1212,9 +1374,11 @@ function drawTray(){
     g.fillStyle = 'rgba(75,63,92,.16)'; g.fillRect(-BS/2+1.5,-BS/2+2.5,BS,BS);
     g.drawImage(traySprite, -BS/2, -BS/2, BS, BS); g.restore();
   }
-  if (state.pen===null && state.tool==='pen' && !tp.down){
-    var k = nearestBead(tp.hx, tp.hy, BS*1.25);
-    if (k>=0){ g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.arc(beads[k].x, beads[k].y, BS*0.85, 0, Math.PI*2); g.stroke(); }
+  if (state.tool==='pen' && !tp.down && tp.hx>-50 && state.penN<TIP_CAP[state.tip]){
+    if (state.tip===1){
+      var k = nearestBead(tp.hx, tp.hy, BS*1.25);
+      if (k>=0){ g.strokeStyle = INK; g.lineWidth = 1.5; g.beginPath(); g.arc(beads[k].x, beads[k].y, BS*0.85, 0, Math.PI*2); g.stroke(); }
+    } else { g.strokeStyle = 'rgba(75,63,92,.55)'; g.lineWidth = 1.5; g.beginPath(); g.arc(tp.hx, tp.hy, pickRadius(), 0, Math.PI*2); g.stroke(); }
   }
 }
 
@@ -1232,14 +1396,14 @@ function counts(){
   for (var i=0;i<TOTAL;i++){
     var c = state.cells[i];
     if (!c){ left[NEED[i]]++; continue; }
-    placed++; if (c.seated) seated++; if (isAligned(c) && !c.fix) aligned++;
+    placed++; if (c.seated) seated++; if (isAligned(c)) aligned++;
   }
   return {placed:placed, seated:seated, aligned:aligned, left:left};
 }
 var hintFlash = 0;
 function flashHint(){ hintFlash = performance.now(); $('#hint').style.borderLeftColor = INK; setTimeout(function(){ $('#hint').style.borderLeftColor = ''; }, 500); }
 function refreshUI(){
-  var n = counts();
+  var n = counts(), cap = TIP_CAP[state.tip];
   COLORS.forEach(function(c, i){
     var chip = $('#chip-'+i);
     chip.setAttribute('aria-pressed', i===state.sel ? 'true' : 'false');
@@ -1252,21 +1416,48 @@ function refreshUI(){
   $('#toolPen').setAttribute('aria-pressed', state.tool==='pen' ? 'true' : 'false');
   $('#toolRuler').setAttribute('aria-pressed', state.tool==='ruler' ? 'true' : 'false');
   $('#trayName').textContent = 'トレー：'+COLORS[state.sel].sym+' '+COLORS[state.sel].name;
-  var loaded = state.pen!==null;
+  var loaded = state.penN>0;
   $('#penDot').style.background = loaded ? COLORS[state.pen].hex : 'transparent';
-  $('#penTxt').textContent = loaded ? COLORS[state.pen].name : 'から';
-  var pb = $('#penBead');
+  $('#penTxt').textContent = loaded ? COLORS[state.pen].name+' '+state.penN+'/'+cap : 'から 0/'+cap;
+  var pb = $('#penBead'), pc = $('#penCnt');
   pb.setAttribute('visibility', loaded && state.tool==='pen' ? 'visible' : 'hidden');
+  pc.setAttribute('visibility', loaded && state.tool==='pen' && cap>1 ? 'visible' : 'hidden');
+  pc.textContent = state.penN;
   if (loaded) pb.setAttribute('fill', COLORS[state.pen].hex);
   $('#penTip').setAttribute('stroke-width', state.tool==='ruler' ? 11 : 5);
+  [1,3,5,4,9].forEach(function(t){ $('#tip-'+t).setAttribute('aria-pressed', t===state.tip ? 'true' : 'false'); });
+  var line = state.tip===3 || state.tip===5, dirBtn = $('#tipDir');
+  dirBtn.disabled = !line; dirBtn.textContent = state.tipV ? '向き：たて' : '向き：よこ';
   var h;
-  if (state.tool==='ruler') h = 'ヘラ：ずれたビーズの上をなぞると、まっすぐに直る。';
-  else if (!loaded) h = 'トレーのビーズを軽く押して拾う。トレーをなぞると、かき混ぜられる。';
-  else h = '「'+COLORS[state.pen].sym+'」のマスに置く。マスの真ん中を狙うほど、ずれが小さい。押したままにすると、粘着面に沈む。';
-  if (n.placed===TOTAL && n.seated<TOTAL && state.tool==='pen') h = '浮いているビーズを押したままなぞると、続けて押し込める。';
+  if (state.tool==='ruler') h = 'ヘラ：押したまま動かすと、動かした向きに直線のふちができて、当たったビーズを押せる。マスの境目でカチッと止まる。';
+  else if (!loaded) h = 'トレーのビーズを軽く押して拾う。置いたビーズは、押したまま動かすとずらせる。止めて押し続けると沈む。';
+  else h = '「'+COLORS[state.pen].sym+'」のマスに置く。押したまま動かすとずらせて、止めて押し続けると粘着面に沈む。';
+  if (n.placed===TOTAL && n.seated<TOTAL && state.tool==='pen') h = '浮いているビーズを押し続けて沈める。沈めたあとは、押したままなぞると続けて押し込める。';
   $('#hint').textContent = h;
 }
-function setTool(t){ state.tool = t; pressTarget = -1; refreshUI(); save(); }
+function setTip(t){
+  state.tip = t;
+  if (state.penN > TIP_CAP[t]){
+    var extra = state.penN-TIP_CAP[t];
+    for (var i=0;i<extra;i++) beads.push({x:TW/2+(Math.random()-0.5)*30, y:TH/2+(Math.random()-0.5)*30, vx:(Math.random()-0.5)*3, vy:(Math.random()-0.5)*3, a:Math.random()*6.28, va:0});
+    state.penN = TIP_CAP[t]; sRattle(0.4, 0);
+  }
+  refreshUI(); save();
+}
+(function buildTips(){
+  var root = $('#tips'), shapes = {1:[[0,0]], 3:[[-1,0],[0,0],[1,0]], 5:[[-2,0],[-1,0],[0,0],[1,0],[2,0]], 4:[[-0.5,-0.5],[0.5,-0.5],[-0.5,0.5],[0.5,0.5]], 9:[[-1,-1],[0,-1],[1,-1],[-1,0],[0,0],[1,0],[-1,1],[0,1],[1,1]]};
+  [1,3,5,4,9].forEach(function(t){
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'tip'; b.id = 'tip-'+t; b.setAttribute('aria-pressed','false');
+    b.setAttribute('aria-label', t+'粒用のペン先');
+    var u = t===5 ? 5 : 6, svg = '<svg width="30" height="20" viewBox="-15 -10 30 20" aria-hidden="true">';
+    shapes[t].forEach(function(q){ svg += '<rect x="'+(q[0]*u-u*0.42)+'" y="'+(q[1]*u-u*0.42)+'" width="'+(u*0.84)+'" height="'+(u*0.84)+'" rx="1" fill="currentColor"/>'; });
+    b.innerHTML = svg+'</svg><span>'+t+'粒</span>';
+    b.addEventListener('click', function(){ startAudio(); setTip(t); });
+    root.appendChild(b);
+  });
+  $('#tipDir').addEventListener('click', function(){ state.tipV = !state.tipV; refreshUI(); save(); });
+})();
+function setTool(t){ state.tool = t; bp.group = []; ruler = null; refreshUI(); save(); }
 $('#toolPen').addEventListener('click', function(){ startAudio(); setTool('pen'); });
 $('#toolRuler').addEventListener('click', function(){ startAudio(); setTool('ruler'); });
 document.addEventListener('keydown', function(e){
@@ -1284,7 +1475,7 @@ function checkDone(){
   }
 }
 function resetGame(){
-  state.cells = new Array(TOTAL).fill(null); state.pen = null; state.doneShown = false; glints = [];
+  state.cells = new Array(TOTAL).fill(null); state.pen = null; state.penN = 0; state.doneShown = false; glints = [];
   $('#doneVeil').hidden = true; setColor(0, !ctx); save();
 }
 $('#doneClose').addEventListener('click', function(){ $('#doneVeil').hidden = true; });
@@ -1318,7 +1509,9 @@ var TESTS = {
   },
   stir: function(){ var n = 0, id = setInterval(function(){ sRidge(0.3+0.5*Math.sin(n/11*Math.PI), 0); if (++n>=12) clearInterval(id); }, 38); },
   rattle: function(){ sPour(0); },
-  align: function(){ var n = 0, id = setInterval(function(){ sAlign(Math.random(), 0); if (++n>=4) clearInterval(id); }, 110); }
+  align: function(){ var n = 0, id = setInterval(function(){ sAlign(Math.random(), 0); if (++n>=4) clearInterval(id); }, 110); },
+  nudge: function(){ var n = 0, id = setInterval(function(){ sNudge(0.5, 0, n>3); if (++n>=7) clearInterval(id); }, 70); },
+  push: function(){ var n = 0, id = setInterval(function(){ sPush(3, 0); if (++n>=9) clearInterval(id); }, 55); }
 };
 function fmt(v){ return (+v).toFixed(2); }
 function tuneText(){ return JSON.stringify({snd: state.snd, vol: state.vol, nat: state.nat, bgm: state.bgm}); }
@@ -1342,7 +1535,7 @@ function syncPanel(){
   var root = $('#groups');
   SND_KEYS.forEach(function(k){
     var sec = document.createElement('section'); sec.className = 'grp';
-    var html = '<div class="head"><h3>'+SND_INFO[k][0]+'</h3><button class="mini" type="button" id="test-'+k+'">試し聴き</button></div><p class="desc">'+SND_INFO[k][1]+'</p>';
+    var html = '<div class="head"><h3>'+SND_INFO[k][0]+'</h3><span class="acts" style="margin:0"><button class="mini" type="button" id="def-'+k+'">初期値に戻す</button><button class="mini" type="button" id="test-'+k+'">試し聴き</button></span></div><p class="desc">'+SND_INFO[k][1]+'</p>';
     PARAMS.forEach(function(p){
       var id = 'snd-'+k+'-'+p[0];
       html += '<div class="row"><label for="'+id+'">'+p[1]+'</label><input type="range" id="'+id+'" min="'+p[2]+'" max="'+p[3]+'" step="'+p[4]+'"><output id="'+id+'-o"></output></div>';
@@ -1354,6 +1547,7 @@ function syncPanel(){
       el.addEventListener('change', function(){ startAudio(); TESTS[k](); });
     });
     document.getElementById('test-'+k).addEventListener('click', function(){ startAudio(); TESTS[k](); });
+    document.getElementById('def-'+k).addEventListener('click', function(){ startAudio(); state.snd[k] = sndDefaults()[k]; syncPanel(); save(); TESTS[k](); });
   });
 })();
 (function buildNat(){
@@ -1394,7 +1588,15 @@ $('#copyBtn').addEventListener('click', function(){
     navigator.clipboard.writeText(ta.value).then(function(){ note.textContent = 'コピーした。'; }, function(){ note.textContent = '自動でコピーできなかった。選択した文字を手でコピーしてほしい。'; });
   } catch(e){ note.textContent = '自動でコピーできなかった。選択した文字を手でコピーしてほしい。'; }
 });
-$('#resetSnd').addEventListener('click', function(){ state.snd = sndDefaults(); syncPanel(); save(); $('#copyNote').textContent = '音を初期値に戻した。'; });
+$('#resetSnd').addEventListener('click', function(){
+  startAudio(); state.snd = sndDefaults(); state.vol = volDefaults(); state.nat = natDefaults();
+  if (ctx) sfxBus.gain.setTargetAtTime(state.vol.sfx, ctx.currentTime, 0.03);
+  applyNat(); applyBgm(); syncPanel(); save(); $('#copyNote').textContent = '効果音・BGM・自然音を、すべて初期値に戻した。';
+});
+$('#resetNat').addEventListener('click', function(){
+  startAudio(); state.nat = natDefaults(); state.vol.nat = volDefaults().nat;
+  applyNat(); applyBgm(); syncPanel(); save();
+});
 var resetArmed = 0;
 $('#resetGame').addEventListener('click', function(){
   var b = this;
@@ -1411,7 +1613,7 @@ function frame(t){
 }
 function start(data){
   restore(data && data.cells ? data : loadLocal());
-  state.pen = null;
+  state.pen = null; state.penN = 0;
   sizeBoard(); sizeTray();
   beads = []; pour(34, true);
   refreshUI(); syncPanel(); applyBgm();

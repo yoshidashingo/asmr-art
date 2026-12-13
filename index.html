@@ -366,6 +366,13 @@ function save(){
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 400);
 }
+function flushPendingSave(){
+  if (saveTimer) saveNow();
+}
+window.addEventListener('pagehide', flushPendingSave);
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState==='hidden') flushPendingSave();
+});
 function loadLocal(){
   try { var s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e){ return null; }
 }

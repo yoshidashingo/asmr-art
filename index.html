@@ -92,6 +92,9 @@ body.finished .sheet{max-width:860px}
 #pen svg{position:absolute;left:-8px;top:-66px;overflow:visible}
 .veil{position:fixed;inset:0;background:rgba(75,63,92,.38);display:grid;place-items:center;padding:16px;z-index:60}
 .veil[hidden]{display:none}
+#staleVeil{z-index:80}
+#saveWarn{position:fixed;left:0;right:0;top:0;z-index:70;padding:6px 12px;background:#a33a5c;color:#fff;text-align:center;font-size:13px}
+#saveWarn[hidden]{display:none}
 .card{background:var(--sheet);border:2px solid var(--ink);border-radius:20px;box-shadow:0 7px 0 var(--ink);padding:26px 24px;max-width:420px;width:100%;text-align:center}
 .card h2{font-family:var(--display);font-weight:500;font-size:24px;margin:0 0 8px;letter-spacing:.04em;text-wrap:balance}
 .card p{margin:0 0 18px;font-size:14px}
@@ -171,6 +174,14 @@ input[type=range]{width:100%;accent-color:var(--rose);margin:0;height:24px}
 </main>
 
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="saveWarn" role="alert" hidden>保存できていません。このまま閉じると、いまの進み具合は残りません。</div>
+<div class="veil" id="staleVeil" hidden role="alertdialog" aria-label="別のタブで保存されました">
+  <div class="card">
+    <h2>別のタブで保存されました</h2>
+    <p>上書きしないように、このタブは止めています。読み込み直すと、新しい内容から続けられます。</p>
+    <button class="big" type="button" onclick="location.reload()">読み込み直す</button>
+  </div>
+</div>
 
 <div id="pen" aria-hidden="true">
   <svg width="74" height="74" viewBox="-8 -66 74 74">
@@ -336,10 +347,14 @@ var state = {
 };
 /* 保存値は数値だけを受け付ける（それ以外は NaN） */
 function num(v){ return typeof v==='number' && isFinite(v) ? v : NaN; }
+/* 形か範囲がおかしいマスは、置いていないものとして扱う */
+function validCell(c){
+  return c===0 || c===1 || c===2 || (Array.isArray(c) && c.length===4 && Math.abs(num(c[0]))<=MAXOFF && Math.abs(num(c[1]))<=MAXOFF && isFinite(num(c[2])) && (c[3]===0 || c[3]===1));
+}
 function unpackCell(c){
+  if (!validCell(c) || c===0) return null;
   if (c===1 || c===2) return {dx:0, dy:0, rot:0, seated:c===1};
-  if (!Array.isArray(c)) return null;
-  return {dx:clamp(num(c[0])||0, -MAXOFF, MAXOFF), dy:clamp(num(c[1])||0, -MAXOFF, MAXOFF), rot:clamp(num(c[2])||0, -Math.PI, Math.PI), seated:!!c[3]};
+  return {dx:c[0], dy:c[1], rot:c[2], seated:!!c[3]};
 }
 function isBoard(a){ return Array.isArray(a) && a.length===TOTAL; }
 /* 複数図案の参照デモは、ねこの盤面を別のキーに保存する。読むだけで、元のデータは残す */
@@ -357,7 +372,11 @@ function serialize(){
 function restore(d){
   if (!d || d.v!==1) return;
   var rec = isBoard(d.cells) ? d : readSplit();
-  if (rec) state.cells = rec.cells.map(unpackCell);
+  if (rec){
+    /* 直せないマスがある保存は、上書きする前に控えを残す */
+    if (!rec.cells.every(validCell)){ try { localStorage.setItem(KEY+':broken', JSON.stringify(rec)); } catch(e){} }
+    state.cells = rec.cells.map(unpackCell);
+  }
   var sel = num(rec && rec.sel!==undefined ? rec.sel : d.sel);
   if (sel>=0 && sel<COLORS.length) state.sel = sel|0;
   if (d.tool==='pen' || d.tool==='ruler') state.tool = d.tool;
@@ -386,22 +405,23 @@ function restore(d){
   state.peek = !!d.peek;
 }
 /* 保存はその場で書く。操作の直後に再読込しても最新が戻る */
-var staleTab = false, saveFailed = false;
+/* lastRaw は、このタブが最後に読み書きした内容。違っていれば別のタブが保存している */
+var staleTab = false, lastRaw = null;
 function saveNow(){
   if (staleTab) return false;
-  try { localStorage.setItem(KEY, JSON.stringify(serialize())); saveFailed = false; return true; }
-  catch(e){
-    if (!saveFailed){ saveFailed = true; setTimeout(function(){ showToast('保存できませんでした。このまま閉じると、いまの進み具合は残りません。'); }, 0); }
-    return false;
-  }
+  try {
+    if (localStorage.getItem(KEY)!==lastRaw){ markStale(); return false; }
+    var raw = JSON.stringify(serialize());
+    localStorage.setItem(KEY, raw); lastRaw = raw; $('#saveWarn').hidden = true; return true;
+  } catch(e){ $('#saveWarn').hidden = false; return false; }
 }
+function markStale(){ staleTab = true; $('#staleVeil').hidden = false; }
 window.addEventListener('storage', function(e){
-  if (e.key!==KEY && e.key!==null) return;
-  staleTab = true; location.reload();
+  if ((e.key===KEY || e.key===null) && localStorage.getItem(KEY)!==lastRaw) markStale();
 });
 function save(){ saveNow(); }
 function loadLocal(){
-  try { var s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e){ return null; }
+  try { var s = lastRaw = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e){ return null; }
 }
 
 /* ---------- 音：土台 ---------- */
@@ -1230,6 +1250,10 @@ board.addEventListener('pointermove', function(e){
   if (bp.own && bp.group.length){ if (dist>0) nudgeGroup(ddx, ddy, pan, dist); return; }
   if (dist>0.004) bp.lastMoveT = performance.now();
   var idx = inBoard(p) ? Math.floor(p.by)*N+Math.floor(p.bx) : -1, c = idx>=0 ? state.cells[idx] : null;
+  if (c && state.penN>0 && NEED[idx]!==state.pen){
+    if (!wrongFx || wrongFx.idx!==idx){ sWrong(pan); wrongFx = {idx:idx, t0:performance.now()}; }
+    bp.group = []; pressProg = 0; return;
+  }
   if (c && !c.seated){ if (bp.group[0]!==idx){ bp.group = [idx]; pressProg = 0; crunchIn = 0; } }
   else if (bp.group.length){ bp.group = []; pressProg = 0; }
 });
@@ -1239,6 +1263,7 @@ function boardUp(e){
   if (polish) polish.down = false;
   if (bp.peeking){ bp.peeking = false; }
   bp.down = false; bp.group = []; bp.own = false; pressProg = 0;
+  if (ruler) checkDone();   /* 完成するなら、最後の一引きの個数も完成の表示に含める */
   if (ruler){ var r = ruler; ruler = null; finishStroke(r); }
   if (dirtyUI){ dirtyUI = false; refreshUI(); save(); }
   checkDone();
@@ -1761,6 +1786,7 @@ window.addEventListener('pagehide', function(){ if (dirtyUI){ dirtyUI = false; s
 
 $('#startBtn').addEventListener('click', function(){
   startAudio(); $('#startVeil').hidden = true;
+  checkDone();
   var r = tray.getBoundingClientRect(); sPour(panOf(r.left+r.width/2));
 });
 $('#bgmBtn').addEventListener('click', function(){ startAudio(); setBgm(BGM_MODES[(BGM_MODES.indexOf(state.bgm)+1) % BGM_MODES.length]); });
@@ -1887,7 +1913,7 @@ function start(data){
   sizeBoard(); sizeTray();
   beads = []; pour(34, true);
   refreshUI(); syncPanel(); applyBgm();
-  checkDone();
+  if (state.doneShown && isComplete(counts())) setFinished(true);
   if (window.ResizeObserver){
     new ResizeObserver(function(){ sizeBoard(); sizeTray(); }).observe($('#boardWrap'));
     new ResizeObserver(function(){ sizeTray(); }).observe(tray);

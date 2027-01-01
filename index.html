@@ -334,55 +334,78 @@ var state = {
   snd: sndDefaults(), vol: volDefaults(), nat: natDefaults(), bgm: 'both', doneShown: false,
   adviceHidden: false, peek: false, marks: {empty:false, float:false, skew:false}
 };
-function r3(v){ return Math.round(v*1000)/1000; }
+/* 保存値は数値だけを受け付ける（それ以外は NaN） */
+function num(v){ return typeof v==='number' && isFinite(v) ? v : NaN; }
+function unpackCell(c){
+  if (c===1 || c===2) return {dx:0, dy:0, rot:0, seated:c===1};
+  if (!Array.isArray(c)) return null;
+  return {dx:clamp(num(c[0])||0, -MAXOFF, MAXOFF), dy:clamp(num(c[1])||0, -MAXOFF, MAXOFF), rot:clamp(num(c[2])||0, -Math.PI, Math.PI), seated:!!c[3]};
+}
+function isBoard(a){ return Array.isArray(a) && a.length===TOTAL; }
+/* 複数図案の参照デモは、ねこの盤面を別のキーに保存する。読むだけで、元のデータは残す */
+function readSplit(){
+  try { var r = JSON.parse(localStorage.getItem(KEY+':cat:16')); return r && isBoard(r.cells) ? r : null; } catch(e){ return null; }
+}
 function serialize(){
   return {
     v:1,
-    cells: state.cells.map(function(c){ return c ? [r3(c.dx), r3(c.dy), r3(c.rot), c.seated?1:0] : 0; }),
+    cells: state.cells.map(function(c){ return c ? [c.dx, c.dy, c.rot, c.seated?1:0] : 0; }),
     sel: state.sel, tool: state.tool, tip: state.tip, tipV: state.tipV, snd: state.snd, vol: state.vol, nat: state.nat, bgm: state.bgm, doneShown: state.doneShown,
     adv: state.adviceHidden ? 1 : 0, peek: state.peek ? 1 : 0
   };
 }
 function restore(d){
-  if (!d || d.v!==1 || !Array.isArray(d.cells) || d.cells.length!==TOTAL) return;
-  state.cells = d.cells.map(function(c){ return Array.isArray(c) ? {dx:+c[0]||0, dy:+c[1]||0, rot:+c[2]||0, seated:!!c[3]} : null; });
-  if (d.sel>=0 && d.sel<COLORS.length) state.sel = d.sel|0;
+  if (!d || d.v!==1) return;
+  var rec = isBoard(d.cells) ? d : readSplit();
+  if (rec) state.cells = rec.cells.map(unpackCell);
+  var sel = num(rec && rec.sel!==undefined ? rec.sel : d.sel);
+  if (sel>=0 && sel<COLORS.length) state.sel = sel|0;
   if (d.tool==='pen' || d.tool==='ruler') state.tool = d.tool;
   if ([1,3,5,4,9].indexOf(d.tip)>=0) state.tip = d.tip;
   state.tipV = !!d.tipV;
   if (d.snd) SND_KEYS.forEach(function(k){
     if (d.snd[k]) PARAMS.forEach(function(p){
-      var v = +d.snd[k][p[0]];
-      if (d.snd[k][p[0]]!==undefined && d.snd[k][p[0]]!==null && isFinite(v)) state.snd[k][p[0]] = Math.min(p[3], Math.max(p[2], v));
+      var v = num(d.snd[k][p[0]]);
+      if (isFinite(v)) state.snd[k][p[0]] = Math.min(p[3], Math.max(p[2], v));
     });
   });
   if (d.vol){
     ['sfx','nat','jazz'].forEach(function(k){
-      if (d.vol[k]!==undefined && d.vol[k]!==null && isFinite(+d.vol[k])) state.vol[k] = Math.min(1.5, Math.max(0, +d.vol[k]));
+      if (isFinite(num(d.vol[k]))) state.vol[k] = clamp(d.vol[k], 0, 1.5);
     });
   }
   if (d.nat) NAT_KEYS.forEach(function(k){
     if (!d.nat[k]) return;
-    if (d.nat[k].vol!==undefined && isFinite(+d.nat[k].vol)) state.nat[k].vol = Math.min(1.5, Math.max(0, +d.nat[k].vol));
-    if (d.nat[k].par!==undefined && isFinite(+d.nat[k].par)) state.nat[k].par = Math.min(1, Math.max(0, +d.nat[k].par));
+    if (isFinite(num(d.nat[k].vol))) state.nat[k].vol = clamp(d.nat[k].vol, 0, 1.5);
+    if (isFinite(num(d.nat[k].par))) state.nat[k].par = clamp(d.nat[k].par, 0, 1);
   });
   if (BGM_MODES.indexOf(d.bgm)>=0) state.bgm = d.bgm;
   else if (d.bgmOn===false) state.bgm = 'off';
-  state.doneShown = !!d.doneShown;
+  state.doneShown = !!(rec || d).doneShown;
   state.adviceHidden = !!d.adv;
   state.peek = !!d.peek;
 }
 /* 保存はその場で書く。操作の直後に再読込しても最新が戻る */
+var staleTab = false, saveFailed = false;
 function saveNow(){
-  try { localStorage.setItem(KEY, JSON.stringify(serialize())); } catch(e){}
+  if (staleTab) return false;
+  try { localStorage.setItem(KEY, JSON.stringify(serialize())); saveFailed = false; return true; }
+  catch(e){
+    if (!saveFailed){ saveFailed = true; setTimeout(function(){ showToast('保存できませんでした。このまま閉じると、いまの進み具合は残りません。'); }, 0); }
+    return false;
+  }
 }
+window.addEventListener('storage', function(e){
+  if (e.key!==KEY && e.key!==null) return;
+  staleTab = true; location.reload();
+});
 function save(){ saveNow(); }
 function loadLocal(){
   try { var s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e){ return null; }
 }
 
 /* ---------- 音：土台 ---------- */
-var ctx = null, master, sfxBus, natBus, jazzBus, keysBus, chimeBus, chimeVol, revNode, noiseBuf;
+var ctx = null, master, sfxBus, natBus, jazzBus, keysBus, chimeBus, chimeVol, chimeRevOut, revNode, natRev, natRevOut, birdWet, noiseBuf;
 var layer = {}, layerPans = {}, waveV = [], started = {}, natP = {}, brownBuf, pinkBuf, lapBufs = [];
 var tOff = 0;
 function now(){ return ctx.currentTime + tOff; }
@@ -411,13 +434,16 @@ function buildGraph(c){
   revNode = c.createConvolver(); revNode.buffer = makeIR(c, 2.8);
   var revGain = c.createGain(); revGain.gain.value = 0.5; revNode.connect(revGain); revGain.connect(master);
   natBus = c.createGain(); natBus.gain.value = 0.0001; natBus.connect(master);
-  var natSend = c.createGain(); natSend.gain.value = 0.12; natBus.connect(natSend); natSend.connect(revNode);
+  natRev = c.createConvolver(); natRev.buffer = revNode.buffer;
+  natRevOut = c.createGain(); natRevOut.gain.value = 0; natRev.connect(natRevOut); natRevOut.connect(master);
+  var natSend = c.createGain(); natSend.gain.value = 0.12; natBus.connect(natSend); natSend.connect(natRev);
   layer = {}; layerPans = {}; started = {}; natP = {}; waveV = []; lapBufs = [];
   NAT_KEYS.forEach(function(k){
     var g = c.createGain(); g.gain.value = state.nat[k].vol; g.connect(natBus); layer[k] = g;
     layerPans[k] = [-0.8,-0.35,0.3,0.75].map(function(p){ return outNode(p, g); });
   });
-  var birdSend = c.createGain(); birdSend.gain.value = 0.6; layer.bird.connect(birdSend); birdSend.connect(revNode);
+  var birdSend = c.createGain(); birdSend.gain.value = 0.6; layer.bird.connect(birdSend);
+  birdWet = c.createGain(); birdWet.gain.value = 0; birdSend.connect(birdWet); birdWet.connect(natRev);
   var cn = c.sampleRate*10, cf = 4000; brownBuf = c.createBuffer(2, cn, c.sampleRate); pinkBuf = c.createBuffer(2, cn, c.sampleRate);
   for (var ch=0; ch<2; ch++){
     var bx = new Float32Array(cn+cf), px = new Float32Array(cn+cf), lb = 0, b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
@@ -445,12 +471,15 @@ function buildGraph(c){
   chimeBus = c.createGain(); chimeBus.gain.value = 1;
   chimeVol = c.createGain(); chimeVol.gain.value = state.vol.sfx;
   chimeBus.connect(chimeVol); chimeVol.connect(master);
-  var chSend = c.createGain(); chSend.gain.value = 0.6; chimeVol.connect(chSend); chSend.connect(revNode);
+  var chRev = c.createConvolver(); chRev.buffer = revNode.buffer;
+  chimeRevOut = c.createGain(); chimeRevOut.gain.value = state.vol.sfx>0 ? 0.5 : 0; chRev.connect(chimeRevOut); chimeRevOut.connect(master);
+  var chSend = c.createGain(); chSend.gain.value = 0.6; chimeVol.connect(chSend); chSend.connect(chRev);
 }
 function setSfxVol(){
   if (!ctx) return; var t = ctx.currentTime;
   sfxBus.gain.setTargetAtTime(state.vol.sfx, t, 0.03);
   chimeVol.gain.setTargetAtTime(state.vol.sfx, t, 0.03);
+  chimeRevOut.gain.setTargetAtTime(state.vol.sfx>0 ? 0.5 : 0, t, 0.03);
 }
 function outNode(pan, dest){
   dest = dest || sfxBus;
@@ -916,6 +945,9 @@ function applyBgm(){
   if (!ctx) return;
   var t = ctx.currentTime;
   natBus.gain.cancelScheduledValues(t); jazzBus.gain.cancelScheduledValues(t);
+  var wet = natOn() && state.vol.nat>0;
+  natRevOut.gain.setTargetAtTime(wet ? 0.5 : 0, t, 0.1);
+  birdWet.gain.setTargetAtTime(wet ? state.vol.nat : 0, t, 0.1);
   natBus.gain.setTargetAtTime(natOn() ? Math.max(0.0001, state.vol.nat) : 0, t, natOn() ? 1 : 0.3);
   jazzBus.gain.setTargetAtTime(jazzOn() ? Math.max(0.0001, state.vol.jazz) : 0, t, jazzOn() ? 0.6 : 0.3);
   bgmTick();
@@ -1145,13 +1177,17 @@ function finishStroke(r){
   if (!r.ori) return;
   var fresh = [], i, t = performance.now();
   for (i=0;i<TOTAL;i++){ var c = state.cells[i]; if (c && isAligned(c) && !r.before[i]) fresh.push(i); }
-  if (!fresh.length) return;
+  if (!fresh.length) return 0;
   fresh.sort(byDist(r.sbx, r.sby));
   fresh.forEach(function(idx, k){ glints.push({idx:idx, t0:t+k*80}); sGlint(r.pan, k*0.08, k); });
   showToast(fresh.length+'粒そろった');
+  return fresh.length;
 }
+var boardPid = null, trayPid = null;
 board.addEventListener('pointerdown', function(e){
   e.preventDefault(); startAudio();
+  if (boardPid!==null) return;
+  boardPid = e.pointerId;
   try { board.setPointerCapture(e.pointerId); } catch(_){}
   var p = boardPos(e), pan = panOf(e.clientX);
   if (finished){ polish = {down:true, bx:p.bx, by:p.by, acc:0}; polishPt = p; return; }
@@ -1162,16 +1198,19 @@ board.addEventListener('pointerdown', function(e){
   if (state.tool==='ruler'){ ruler = {ori:null, pos:0, along:0, snap:null, acc:0, sbx:p.bx, sby:p.by, touched:{}, blocked:false, wasBlocked:false, before:alignedSet(), pan:pan}; return; }
   var idx = Math.floor(p.by)*N+Math.floor(p.bx), placed = state.penN>0 ? placeBeads(p.bx, p.by, pan) : null;
   if (placed){ bp.group = placed; bp.own = true; refreshUI(); save(); checkDone(); return; }
-  var g = (state.penN>0 ? [idx] : footprint(p.bx, p.by)).filter(function(i){ return !!state.cells[i]; });
-  if (g.length){ bp.group = g; bp.own = true; }
-  else if (state.penN>0){
+  if (state.penN>0 && NEED[idx]!==state.pen){
+    bp.down = false;
     sWrong(pan); wrongFx = {idx:idx, t0:performance.now()};
     var need = COLORS[NEED[idx]], have = COLORS[state.pen];
     showToast('ここは「'+need.sym+' '+need.name+'」のマス。ペン先は「'+have.sym+' '+have.name+'」');
+    return;
   }
+  var g = (state.penN>0 ? [idx] : footprint(p.bx, p.by)).filter(function(i){ return !!state.cells[i]; });
+  if (g.length){ bp.group = g; bp.own = true; }
   else { sTouch(pan); flashHint(); }
 });
 board.addEventListener('pointermove', function(e){
+  if (boardPid!==null && e.pointerId!==boardPid) return;
   var p = boardPos(e); bp.hover = inBoard(p) ? p : null;
   if (finished){
     polishPt = inBoard(p) ? p : (polish && polish.down ? p : null);
@@ -1189,11 +1228,14 @@ board.addEventListener('pointermove', function(e){
   bp.lx = p.bx; bp.ly = p.by; bp.cx = e.clientX;
   if (state.tool==='ruler'){ if (ruler) rulerMove(p, pan); return; }
   if (bp.own && bp.group.length){ if (dist>0) nudgeGroup(ddx, ddy, pan, dist); return; }
+  if (dist>0.004) bp.lastMoveT = performance.now();
   var idx = inBoard(p) ? Math.floor(p.by)*N+Math.floor(p.bx) : -1, c = idx>=0 ? state.cells[idx] : null;
   if (c && !c.seated){ if (bp.group[0]!==idx){ bp.group = [idx]; pressProg = 0; crunchIn = 0; } }
   else if (bp.group.length){ bp.group = []; pressProg = 0; }
 });
-function boardUp(){
+function boardUp(e){
+  if (e.pointerId!==boardPid) return;
+  boardPid = null;
   if (polish) polish.down = false;
   if (bp.peeking){ bp.peeking = false; }
   bp.down = false; bp.group = []; bp.own = false; pressProg = 0;
@@ -1203,13 +1245,14 @@ function boardUp(){
 }
 board.addEventListener('pointerup', boardUp);
 board.addEventListener('pointercancel', boardUp);
+board.addEventListener('lostpointercapture', boardUp);
 board.addEventListener('pointerleave', function(){ bp.hover = null; if (finished && !(polish && polish.down)) polishPt = null; });
 
 function stepBoard(dt){
   var t = performance.now();
   if (!finished && bp.down && state.tool==='pen' && bp.group.length){
     var un = bp.group.filter(function(i){ return state.cells[i] && !state.cells[i].seated; });
-    var still = !bp.own || (t-bp.lastMoveT > STILL_MS), pan = panOf(bp.cx);
+    var still = t-bp.lastMoveT > STILL_MS, pan = panOf(bp.cx);
     if (!un.length){ pressProg = 0; if (!bp.own) bp.group = []; }
     else if (still){
       pressProg += dt/PRESS_MS; crunchIn -= dt;
@@ -1418,12 +1461,15 @@ function pickOne(x, y, pan){
 }
 tray.addEventListener('pointerdown', function(e){
   e.preventDefault(); startAudio();
+  if (trayPid!==null) return;
+  trayPid = e.pointerId;
   try { tray.setPointerCapture(e.pointerId); } catch(_){}
   var p = trayPos(e);
   tp.down = true; tp.x = tp.sx = p.x; tp.y = tp.sy = p.y; tp.t0 = performance.now(); tp.moved = 0; tp.acc = 0;
   tp.picked = 0; tp.nextPick = tp.t0+260; tp.pan = panOf(e.clientX);
 });
 tray.addEventListener('pointermove', function(e){
+  if (trayPid!==null && e.pointerId!==trayPid) return;
   var p = trayPos(e); tp.hx = p.x; tp.hy = p.y;
   if (!tp.down) return;
   var dx = p.x-tp.x, dy = p.y-tp.y, dist = Math.hypot(dx,dy);
@@ -1450,8 +1496,10 @@ function dropPen(x, y, pan){
   state.penN = 0; state.pen = null;
 }
 function trayUp(e){
+  if (e.pointerId!==trayPid) return;
+  trayPid = null;
   if (!tp.down) return; tp.down = false;
-  if (e.type==='pointercancel') return;
+  if (e.type!=='pointerup') return;
   if (tp.moved<7 && state.tool==='pen' && !finished){
     var pan = panOf(e.clientX);
     if (!tp.picked && performance.now()-tp.t0<400){
@@ -1463,6 +1511,7 @@ function trayUp(e){
 }
 tray.addEventListener('pointerup', trayUp);
 tray.addEventListener('pointercancel', trayUp);
+tray.addEventListener('lostpointercapture', trayUp);
 tray.addEventListener('pointerleave', function(){ tp.hx = tp.hy = -99; });
 function trayHold(t){
   if (!tp.down || tp.moved>=7 || state.tool!=='pen' || finished || t<tp.nextPick) return;
@@ -1682,12 +1731,13 @@ function checkDone(){
   if (!isComplete(n)) return;
   var first = !state.doneShown;
   state.doneShown = true; state.pen = null; state.penN = 0; saveNow();
+  var stroke = ruler ? finishStroke(ruler) : 0;
   setFinished(true);
   if (first){
     chime();
     var t0 = performance.now();
     for (var i=0;i<TOTAL;i+=3) glints.push({idx:i, t0:t0+Math.random()*900});
-    showToast('完成！ 256粒そろった');
+    showToast('完成！ 256粒そろった'+(stroke ? '（最後の一引きで'+stroke+'粒）' : ''));
   }
 }
 function resetGame(){
@@ -1795,8 +1845,8 @@ function syncPanel(){
 $('#vol-sfx').addEventListener('input', function(){ state.vol.sfx = +this.value; setSfxVol(); syncPanel(); save(); });
 $('#vol-nat').addEventListener('input', function(){ state.vol.nat = +this.value; applyBgm(); syncPanel(); save(); });
 $('#vol-jazz').addEventListener('input', function(){ state.vol.jazz = +this.value; applyBgm(); syncPanel(); save(); });
-$('#tuneBtn').addEventListener('click', function(){ startAudio(); syncPanel(); $('#panel').hidden = !$('#panel').hidden; });
-$('#panelClose').addEventListener('click', function(){ $('#panel').hidden = true; });
+$('#tuneBtn').addEventListener('click', function(){ startAudio(); syncPanel(); $('#panel').hidden = !$('#panel').hidden; if (!$('#panel').hidden) $('#panelClose').focus(); });
+$('#panelClose').addEventListener('click', function(){ $('#panel').hidden = true; $('#tuneBtn').focus(); });
 $('#copyBtn').addEventListener('click', function(){
   var ta = $('#tuneJson'); ta.value = tuneText(); ta.focus(); ta.select();
   var note = $('#copyNote'), fail = '自動でコピーできなかった。選択した文字を手でコピーしてほしい。';
@@ -1837,7 +1887,7 @@ function start(data){
   sizeBoard(); sizeTray();
   beads = []; pour(34, true);
   refreshUI(); syncPanel(); applyBgm();
-  if (state.doneShown && isComplete(counts())) setFinished(true);
+  checkDone();
   if (window.ResizeObserver){
     new ResizeObserver(function(){ sizeBoard(); sizeTray(); }).observe($('#boardWrap'));
     new ResizeObserver(function(){ sizeTray(); }).observe(tray);
